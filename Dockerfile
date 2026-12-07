@@ -18,10 +18,10 @@ COPY frontend ./frontend
 
 # Create cache directory and non-root user
 RUN mkdir -p /app/data/cache \
-    && useradd --create-home --shell /bin/bash climbarc \
-    && chown -R climbarc:climbarc /app
+    && useradd --create-home --shell /bin/bash elevarc \
+    && chown -R elevarc:elevarc /app
 
-USER climbarc
+USER elevarc
 
 EXPOSE 8000
 

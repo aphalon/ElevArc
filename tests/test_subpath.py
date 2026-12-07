@@ -1,4 +1,4 @@
-"""Tests for hosting ClimbArc under a sub-URL (e.g. /ElevArc) via BASE_PATH or proxy headers."""
+"""Tests for hosting ElevArc under a sub-URL (e.g. /ElevArc) via BASE_PATH or proxy headers."""
 
 from fastapi.testclient import TestClient
 

@@ -1,4 +1,4 @@
-# ClimbArc
+# ElevArc
 
 Self-contained local web and CLI application in Python (`FastAPI` + `Leaflet.js` + `Chart.js`) that generates elevation-maximizing trail running routes within a geometrically derived search sector using OpenStreetMap (OSM) and AWS Terrarium Digital Elevation Model (DEM) tiles.
 
@@ -41,7 +41,7 @@ Open `http://127.0.0.1:8000` in your browser.
 
 ## Hosting Under a Sub-URL (e.g. `/ElevArc`) & Docker
 
-ClimbArc supports hosting under any sub-URL prefix in two ways:
+ElevArc supports hosting under any sub-URL prefix in two ways:
 
 1. **App-served prefix (`BASE_PATH`)** — when the reverse proxy forwards `/ElevArc/...` as-is (or when running standalone):
    ```powershell
@@ -49,7 +49,7 @@ ClimbArc supports hosting under any sub-URL prefix in two ways:
    .\.venv\Scripts\uvicorn.exe backend.main:app --host 0.0.0.0 --port 8000
    ```
    The UI, static assets, SSE stream, and GPX export are served under `/ElevArc/` (and `/api/health` remains active for container healthchecks).
-2. **Prefix-stripping reverse proxy (`X-Forwarded-Prefix` / `--root-path`)** — leave `BASE_PATH=""` and have Nginx/Traefik strip `/ElevArc` and forward `X-Forwarded-Prefix: /ElevArc` (or run `uvicorn --root-path /ElevArc`). ClimbArc injects `<base href="/ElevArc/" />` and resolves all `static/...` and `api/...` requests relative to it.
+2. **Prefix-stripping reverse proxy (`X-Forwarded-Prefix` / `--root-path`)** — leave `BASE_PATH=""` and have Nginx/Traefik strip `/ElevArc` and forward `X-Forwarded-Prefix: /ElevArc` (or run `uvicorn --root-path /ElevArc`). ElevArc injects `<base href="/ElevArc/" />` and resolves all `static/...` and `api/...` requests relative to it.
 
 ### Docker & Docker Compose
 
@@ -57,5 +57,5 @@ ClimbArc supports hosting under any sub-URL prefix in two ways:
 docker compose up --build -d
 ```
 
-With the default [docker-compose.yaml](docker-compose.yaml), ClimbArc runs on port `8000` with `BASE_PATH=/ElevArc` (`http://localhost:8000/ElevArc`) and persists map/DEM caches in `./data/cache`.
+With the default [docker-compose.yaml](docker-compose.yaml), ElevArc runs on port `8000` with `BASE_PATH=/ElevArc` (`http://localhost:8000/ElevArc`) and persists map/DEM caches in `./data/cache`.
 

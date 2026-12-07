@@ -576,7 +576,7 @@
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        name: `ClimbArc_${route.stats.chosen_start_label}_Route_${route.rank}`,
+        name: `ElevArc_${route.stats.chosen_start_label}_Route_${route.rank}`,
         track_points: route.track_points,
       }),
     });
@@ -588,7 +588,7 @@
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `climbarc_route_${route.rank}.gpx`;
+    a.download = `elevarc_route_${route.rank}.gpx`;
     document.body.appendChild(a);
     a.click();
     a.remove();

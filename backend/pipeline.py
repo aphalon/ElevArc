@@ -1,4 +1,4 @@
-"""Unified 6-stage ClimbArc route generation pipeline with real-time progress callbacks."""
+"""Unified 6-stage ElevArc route generation pipeline with real-time progress callbacks."""
 
 from __future__ import annotations
 
@@ -55,7 +55,7 @@ async def run_route_pipeline(
     target_distance_km: Optional[float] = None,
     on_progress: Optional[ProgressCallback] = None,
 ) -> RouteGenerationResult:
-    """Execute all 6 stages of ClimbArc route generation and emit structured progress events."""
+    """Execute all 6 stages of ElevArc route generation and emit structured progress events."""
     t0 = time.perf_counter()
 
     async def emit(

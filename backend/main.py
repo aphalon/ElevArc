@@ -1,4 +1,4 @@
-"""FastAPI backend for ClimbArc with SSE progress streaming, subpath support, and GPX export."""
+"""FastAPI backend for ElevArc with SSE progress streaming, subpath support, and GPX export."""
 
 from __future__ import annotations
 
@@ -30,10 +30,10 @@ def _resolve_effective_prefix(request: Request, app_base_path: str) -> str:
 
 
 def create_app(base_path: Optional[str] = None) -> FastAPI:
-    """Build the ClimbArc FastAPI application, optionally mounted under a sub-URL prefix."""
+    """Build the ElevArc FastAPI application, optionally mounted under a sub-URL prefix."""
     app_base = BASE_PATH if base_path is None else normalize_base_path(base_path)
 
-    application = FastAPI(title="ClimbArc", version="1.0.0")
+    application = FastAPI(title="ElevArc", version="1.0.0")
     application.add_middleware(
         CORSMiddleware,
         allow_origins=["*"],
@@ -45,7 +45,7 @@ def create_app(base_path: Optional[str] = None) -> FastAPI:
 
     @router.get("/api/health")
     async def health() -> dict[str, str]:
-        return {"status": "ok", "app": "ClimbArc", "base_path": app_base or "/"}
+        return {"status": "ok", "app": "ElevArc", "base_path": app_base or "/"}
 
     @router.get("/api/geocode")
     async def api_geocode(q: str = Query(..., min_length=1)):
@@ -139,7 +139,7 @@ def create_app(base_path: Optional[str] = None) -> FastAPI:
 
         safe_name = (
             "".join(c if c.isalnum() or c in "-_" else "_" for c in req.name).strip("_")
-            or "climbarc_route"
+            or "elevarc_route"
         )
         return Response(
             content=xml,
@@ -153,7 +153,7 @@ def create_app(base_path: Optional[str] = None) -> FastAPI:
         prefix = _resolve_effective_prefix(request, app_base)
         base_href = f"{prefix}/" if prefix else "/"
         html = html.replace(
-            "<!-- CLIMBARC_BASE_TAG -->",
+            "<!-- ELEVARC_BASE_TAG -->",
             f'<base href="{base_href}" />',
         )
         return HTMLResponse(content=html)
@@ -168,7 +168,7 @@ def create_app(base_path: Optional[str] = None) -> FastAPI:
     if app_base:
         @application.get("/api/health", include_in_schema=False)
         async def root_health() -> dict[str, str]:
-            return {"status": "ok", "app": "ClimbArc", "base_path": app_base}
+            return {"status": "ok", "app": "ElevArc", "base_path": app_base}
 
     if FRONTEND_DIR.exists():
         static_mount = f"{app_base}/static" if app_base else "/static"

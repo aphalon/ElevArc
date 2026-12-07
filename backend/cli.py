@@ -1,4 +1,4 @@
-"""Command-line entry point for ClimbArc (`python -m backend.cli`)."""
+"""Command-line entry point for ElevArc (`python -m backend.cli`)."""
 
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ from backend.pipeline import parse_distance_input, run_route_pipeline
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="python -m backend.cli",
-        description="ClimbArc — Elevation-maximizing trail running route generator.",
+        description="ElevArc — Elevation-maximizing trail running route generator.",
     )
     parser.add_argument("--end", required=True, help="End point E (UK postcode, 'lat,lon', or place name)")
     parser.add_argument("--start1", required=True, help="Start point S1 (UK postcode, 'lat,lon', or place name)")
@@ -59,7 +59,7 @@ async def _run_cli(args: argparse.Namespace) -> int:
         print("", flush=True)
         for w in result.warnings:
             print(f"[WARNING] {w}", file=sys.stderr, flush=True)
-    print("\n=== ClimbArc Best Route Summary ===", flush=True)
+    print("\n=== ElevArc Best Route Summary ===", flush=True)
     print(f"Chosen Start     : {s.chosen_start_label} ({s.chosen_start_lat:.5f}, {s.chosen_start_lon:.5f})")
     print(f"Total Distance   : {s.total_distance_km:.2f} km")
     print(f"Total Ascent     : {s.total_ascent_m:.1f} m")
@@ -85,7 +85,7 @@ async def _run_cli(args: argparse.Namespace) -> int:
     out_path.parent.mkdir(parents=True, exist_ok=True)
     gpx_xml = build_gpx_xml(
         best.track_points,
-        route_name=f"ClimbArc {s.chosen_start_label} to {result.sector.end_point.label}",
+        route_name=f"ElevArc {s.chosen_start_label} to {result.sector.end_point.label}",
     )
     out_path.write_text(gpx_xml, encoding="utf-8")
     print(f"\nExported GPX to: {out_path.resolve()}", flush=True)

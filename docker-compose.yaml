@@ -1,9 +1,9 @@
 services:
-  climbarc:
+  elevarc:
     build:
       context: .
       dockerfile: Dockerfile
-    container_name: climbarc
+    container_name: elevarc
     ports:
       - "8000:8000"
     environment:
@@ -31,5 +31,5 @@ services:
     # Example Traefik labels if using a reverse proxy that keeps /ElevArc:
     # labels:
     #   - "traefik.enable=true"
-    #   - "traefik.http.routers.climbarc.rule=PathPrefix(`/ElevArc`)"
-    #   - "traefik.http.services.climbarc.loadbalancer.server.port=8000"
+    #   - "traefik.http.routers.elevarc.rule=PathPrefix(`/ElevArc`)"
+    #   - "traefik.http.services.elevarc.loadbalancer.server.port=8000"

@@ -48,7 +48,7 @@ def test_fastapi_health_and_export_gpx():
 
     home = client.get("/")
     assert home.status_code == 200
-    assert "ClimbArc" in home.text
+    assert "ElevArc" in home.text
 
     js_resp = client.get("/static/app.js")
     assert js_resp.status_code == 200

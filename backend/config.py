@@ -1,4 +1,4 @@
-"""Configuration constants and defaults for ClimbArc."""
+"""Configuration constants and defaults for ElevArc."""
 
 import os
 from pathlib import Path
@@ -13,7 +13,7 @@ def normalize_base_path(raw: str | None) -> str:
 
 
 BASE_PATH = normalize_base_path(
-    os.getenv("BASE_PATH") or os.getenv("CLIMBARC_BASE_PATH") or ""
+    os.getenv("BASE_PATH") or os.getenv("ELEVARC_BASE_PATH") or ""
 )
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -33,7 +33,7 @@ OVERPASS_API_URLS = [
 TERRARIUM_TILE_URL = "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png"
 TERRARIUM_ZOOM = 14
 
-HTTP_USER_AGENT = "ClimbArc/1.0 (local trail route planner)"
+HTTP_USER_AGENT = "ElevArc/1.0 (local trail route planner)"
 
 # Geometry & Buffers
 SECTOR_BUFFER_METERS = 150.0

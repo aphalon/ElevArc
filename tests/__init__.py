@@ -1,1 +1,1 @@
-"""ClimbArc test suite."""
+"""ElevArc test suite."""

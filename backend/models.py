@@ -1,4 +1,4 @@
-"""Pydantic data models for ClimbArc API, progress streaming, and routing."""
+"""Pydantic data models for ElevArc API, progress streaming, and routing."""
 
 from typing import Literal, Optional
 from pydantic import BaseModel, Field
@@ -108,5 +108,5 @@ class RouteGenerationResult(BaseModel):
 
 
 class GpxExportRequest(BaseModel):
-    name: str = "ClimbArc Route"
+    name: str = "ElevArc Route"
     track_points: list[list[float]]  # [[lat, lon, ele], ...]
