@@ -34,7 +34,9 @@ class SectorGeometry(BaseModel):
     closer_start_label: Literal["S1", "S2"]
     sector_polygon: list[list[float]]  # [[lat, lon], ...]
     buffered_polygon: list[list[float]]  # [[lat, lon], ...]
+    relaxed_polygon: list[list[float]] = Field(default_factory=list)  # [[lat, lon], ...]
     bbox: tuple[float, float, float, float]  # (min_lat, min_lon, max_lat, max_lon)
+    relaxed_bbox: Optional[tuple[float, float, float, float]] = None
     auto_distance_min_km: float
     auto_distance_max_km: float
     target_distance_km: Optional[float] = None
@@ -68,6 +70,8 @@ class RouteStats(BaseModel):
     connector_road_pct: float
     a_road_pct: float
     longest_a_road_segment_m: float
+    max_outside_sector_m: float = 0.0
+    outside_sector_pct: float = 0.0
     score: float
 
 

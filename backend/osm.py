@@ -175,10 +175,12 @@ async def fetch_overpass_data(
 def build_sector_graph(
     overpass_data: dict,
     sector_ctx: SectorContext,
+    include_relaxed: bool = False,
 ) -> RoutingGraph:
     """
     Build a sector-bounded RoutingGraph from Overpass JSON data, enforcing strict
-    OSM exclusions and road tier classifications.
+    OSM exclusions and road tier classifications. When include_relaxed=True, includes
+    nodes up to MAX_OUTSIDE_SECTOR_METERS (1.5 km) outside the sector perimeter.
     """
     raw_nodes: dict[int, tuple[float, float]] = {}
     raw_ways: list[dict] = []
@@ -191,10 +193,15 @@ def build_sector_graph(
         elif etype == "way":
             raw_ways.append(elem)
 
-    # First identify which raw nodes lie inside the buffered sector
+    # First identify which raw nodes lie inside the target sector polygon
+    contains_fn = (
+        sector_ctx.contains_relaxed_latlon
+        if include_relaxed
+        else sector_ctx.contains_latlon
+    )
     inside_nodes: dict[int, GraphNode] = {}
     for nid, (lat, lon) in raw_nodes.items():
-        if sector_ctx.contains_latlon(lat, lon):
+        if contains_fn(lat, lon):
             x_m, y_m = sector_ctx.latlon_to_xy(lat, lon)
             inside_nodes[nid] = GraphNode(
                 id=nid, lat=lat, lon=lon, x_m=x_m, y_m=y_m, elevation_m=0.0

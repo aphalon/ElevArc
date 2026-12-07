@@ -68,6 +68,7 @@ async def _run_cli(args: argparse.Namespace) -> int:
     print(f"Trail %          : {s.trail_pct:.1f}%")
     print(f"B/Minor Road %   : {s.connector_road_pct:.1f}%")
     print(f"A-Road %         : {s.a_road_pct:.1f}% (Max consecutive: {s.longest_a_road_segment_m:.1f} m)")
+    print(f"Outside Sector   : max {s.max_outside_sector_m:.0f} m ({s.outside_sector_pct:.1f}% of route)")
     print(f"Score            : {s.score:.1f}")
 
     if len(result.routes) > 1:

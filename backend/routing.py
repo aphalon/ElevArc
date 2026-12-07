@@ -7,8 +7,12 @@ import heapq
 import math
 from typing import Awaitable, Callable, Literal, Optional
 
+from shapely.geometry import Point
+
 from backend.config import (
     MAX_CONSECUTIVE_A_ROAD_METERS,
+    MAX_OUTSIDE_SECTOR_METERS,
+    SECTOR_BUFFER_METERS,
     TIER_1_COST_MULTIPLIER,
     TIER_2_COST_MULTIPLIER,
     TIER_3_COST_MULTIPLIER,
@@ -113,6 +117,7 @@ def constrained_astar(
     forbidden_nodes: Optional[set[int]] = None,
     hill_seeking: bool = True,
     max_expansions: int = 25000,
+    outside_m_by_node: Optional[dict[int, float]] = None,
 ) -> Optional[PathResult]:
     """
     Constraint-aware A* enforcing:
@@ -212,6 +217,12 @@ def constrained_astar(
                 grade = climb / max(edge.length_m, 1.0)
                 # Gently reward climbing on trails while keeping cost >= 0.45 * length_m
                 mult = max(0.45, mult - min(0.55, grade * 2.5))
+
+            if outside_m_by_node is not None:
+                out_m = outside_m_by_node.get(v, 0.0)
+                if out_m > SECTOR_BUFFER_METERS:
+                    # Soft bias to stay inside the nominal sector unless detouring for a bigger climb
+                    mult += 0.6 + min(1.5, (out_m - SECTOR_BUFFER_METERS) / 1000.0)
 
             step_cost = edge.length_m * mult
             next_g = g_cost + step_cost
@@ -355,10 +366,13 @@ def identify_hill_waypoints(
     sector_ctx: SectorContext,
     reachable_nodes: set[int],
     end_node_id: int,
+    outside_m_by_node: Optional[dict[int, float]] = None,
+    max_outside_m: float = MAX_OUTSIDE_SECTOR_METERS,
 ) -> list[int]:
     """
-    Partition the sector interior into angular/radial cells and identify top local
-    elevation peaks, steep climbs, and ridge nodes across the full breadth of the sector.
+    Partition the sector (plus up to 1.5 km exterior hill-hunting band) into
+    angular/radial cells and identify top local elevation peaks, steep climbs,
+    and ridge nodes.
     """
     geom = sector_ctx.geometry
     r_max = max(geom.r_max_m, 500.0)
@@ -380,18 +394,31 @@ def identify_hill_waypoints(
         if not any(e.tier in (1, 2) for e in edges):
             continue
 
+        out_m = (
+            outside_m_by_node.get(nid, 0.0)
+            if outside_m_by_node is not None
+            else sector_ctx.distance_outside_sector_xy(node.x_m, node.y_m)
+        )
+        if out_m > max_outside_m + 1e-6:
+            continue
+
         r, b = sector_ctx.polar_from_xy(node.x_m, node.y_m)
-        if r < 0.12 * r_max or r > r_max + 100.0:
+        if r < 0.12 * r_max or r > r_max + max_outside_m:
             continue
 
         rel_b = (b - theta_start) % 360.0
-        if rel_b > delta_theta + 5.0:
-            continue
+        # Clamp exterior waypoints to nearest angular edge cell
+        if rel_b > delta_theta:
+            ang_dist_to_end = rel_b - delta_theta
+            ang_dist_to_start = 360.0 - rel_b
+            clamped_rel = delta_theta if ang_dist_to_end <= ang_dist_to_start else 0.0
+        else:
+            clamped_rel = rel_b
 
-        a_idx = min(n_ang_cells - 1, max(0, int((rel_b / delta_theta) * n_ang_cells)))
+        a_idx = min(n_ang_cells - 1, max(0, int((clamped_rel / delta_theta) * n_ang_cells)))
         r_idx = min(n_rad_cells - 1, max(0, int((r / r_max) * n_rad_cells)))
 
-        # Compute hill/ridge score: elevation + local steepness + trail preference
+        # Compute hill/ridge score: elevation + local steepness + trail preference - outside bias
         max_slope = 0.0
         for e in edges:
             nbr = graph.nodes[e.v]
@@ -400,7 +427,8 @@ def identify_hill_waypoints(
                 if slope > max_slope:
                     max_slope = slope
         trail_bonus = 15.0 if any(e.tier == 1 for e in edges) else 0.0
-        hill_score = node.elevation_m + min(30.0, max_slope * 150.0) + trail_bonus
+        outside_bias = max(0.0, out_m - SECTOR_BUFFER_METERS) * 0.03
+        hill_score = node.elevation_m + min(30.0, max_slope * 150.0) + trail_bonus - outside_bias
 
         cells.setdefault((a_idx, r_idx), []).append((hill_score, nid))
 
@@ -442,6 +470,7 @@ def _assemble_candidate(
     legs: list[PathResult],
     target_distance_km: Optional[float],
     candidate_idx: int,
+    outside_m_by_node: Optional[dict[int, float]] = None,
 ) -> RouteCandidate:
     """Build RouteCandidate stats, tier-colored segments, elevation profile, and score."""
     all_edges: list[GraphEdge] = []
@@ -550,13 +579,29 @@ def _assemble_candidate(
     conn_pct = round((t2_m / total_dist_m * 100.0) if total_dist_m > 0 else 0.0, 1)
     a_pct = round((t3_m / total_dist_m * 100.0) if total_dist_m > 0 else 0.0, 1)
 
+    max_outside_m = 0.0
+    outside_dist_m = 0.0
+    if outside_m_by_node is not None:
+        for nid in all_nodes:
+            om = outside_m_by_node.get(nid, 0.0)
+            if om > max_outside_m:
+                max_outside_m = om
+        for edge in all_edges:
+            if max(outside_m_by_node.get(edge.u, 0.0), outside_m_by_node.get(edge.v, 0.0)) > SECTOR_BUFFER_METERS:
+                outside_dist_m += edge.length_m
+    outside_pct = round((outside_dist_m / total_dist_m * 100.0) if total_dist_m > 0 else 0.0, 1)
+
     # Exact scoring formula:
-    # Score = (total_ascent_m * 12) + (ascent_per_km * 25) - road_tier_penalties - target_distance_deviation_penalty
+    # Score = (total_ascent_m * 12) + (ascent_per_km * 25) - road_tier_penalties - target_distance_deviation_penalty - outside_sector_penalty
     excess_a_m = max(0.0, longest_a_m - MAX_CONSECUTIVE_A_ROAD_METERS)
     road_tier_penalties = (
         (t2_m / 1000.0) * 180.0
         + (t3_m / 100.0) * 120.0
         + excess_a_m * 40.0
+    )
+    outside_sector_penalty = (
+        (outside_dist_m / 1000.0) * 120.0
+        + (max(0.0, max_outside_m - SECTOR_BUFFER_METERS) / 1000.0) * 250.0
     )
 
     geom = sector_ctx.geometry
@@ -578,6 +623,7 @@ def _assemble_candidate(
         + (ascent_per_km * 25.0)
         - road_tier_penalties
         - target_distance_deviation_penalty
+        - outside_sector_penalty
     )
 
     s_node = graph.nodes[start_id]
@@ -593,6 +639,8 @@ def _assemble_candidate(
         connector_road_pct=conn_pct,
         a_road_pct=a_pct,
         longest_a_road_segment_m=round(longest_a_m, 1),
+        max_outside_sector_m=round(max_outside_m, 1),
+        outside_sector_pct=outside_pct,
         score=round(score, 1),
     )
 
@@ -618,6 +666,7 @@ async def _run_arc_search(
     end_node_id: int,
     target_distance_km: Optional[float],
     pass_max_a_road_m: Optional[float],
+    outside_m_by_node: dict[int, float],
     progress_cb: Optional[Callable[[int, int, Optional[float], Optional[float]], Awaitable[None]]],
 ) -> tuple[list[tuple[int, RouteCandidate]], list[LatLon]]:
     """Run one multi-waypoint beam-search pass across arc starts for a given A-road cap."""
@@ -629,7 +678,13 @@ async def _run_arc_search(
     if not candidate_starts:
         return [], []
 
-    hill_waypoints = identify_hill_waypoints(graph, sector_ctx, reachable, end_node_id)
+    hill_waypoints = identify_hill_waypoints(
+        graph,
+        sector_ctx,
+        reachable,
+        end_node_id,
+        outside_m_by_node=outside_m_by_node,
+    )
 
     if target_distance_km is not None:
         target_m = target_distance_km * 1000.0
@@ -694,6 +749,7 @@ async def _run_arc_search(
                     forbidden_nodes=used_nodes,
                     hill_seeking=hill_mode,
                     max_expansions=close_max_exp,
+                    outside_m_by_node=outside_m_by_node,
                 )
                 if close_leg is None:
                     continue
@@ -709,6 +765,7 @@ async def _run_arc_search(
                     legs=legs + [close_leg],
                     target_distance_km=target_distance_km,
                     candidate_idx=idx,
+                    outside_m_by_node=outside_m_by_node,
                 )
                 if best_for_start is None or cand.stats.score > best_for_start.stats.score:
                     best_for_start = cand
@@ -756,6 +813,7 @@ async def _run_arc_search(
                         forbidden_nodes=used_nodes,
                         hill_seeking=True,
                         max_expansions=wp_max_exp,
+                        outside_m_by_node=outside_m_by_node,
                     )
                     if leg is None:
                         continue
@@ -842,6 +900,13 @@ async def solve_sector_routes(
     if end_node_id is None:
         raise RuntimeError("No routable OSM ways found near End Point E inside the sector.")
 
+    outside_m_by_node: dict[int, float] = {}
+    for nid, node in graph.nodes.items():
+        if sector_ctx.prepared_buffered_m.covers(Point(node.x_m, node.y_m)):
+            outside_m_by_node[nid] = 0.0
+        else:
+            outside_m_by_node[nid] = sector_ctx.distance_outside_sector_xy(node.x_m, node.y_m)
+
     warnings: list[str] = []
     all_candidates, sampled_start_latlons = await _run_arc_search(
         graph=graph,
@@ -849,6 +914,7 @@ async def solve_sector_routes(
         end_node_id=end_node_id,
         target_distance_km=target_distance_km,
         pass_max_a_road_m=max_a_road_m,
+        outside_m_by_node=outside_m_by_node,
         progress_cb=progress_cb,
     )
 
@@ -867,6 +933,7 @@ async def solve_sector_routes(
             end_node_id=end_node_id,
             target_distance_km=target_distance_km,
             pass_max_a_road_m=None,
+            outside_m_by_node=outside_m_by_node,
             progress_cb=progress_cb,
         )
 

@@ -14,6 +14,7 @@ from backend.config import (
     AUTO_DISTANCE_MAX_MULT,
     AUTO_DISTANCE_MIN_MULT,
     END_POINT_BUFFER_METERS,
+    MAX_OUTSIDE_SECTOR_METERS,
     SECTOR_BUFFER_METERS,
 )
 from backend.models import GeocodedLocation, LatLon, SectorGeometry
@@ -31,6 +32,8 @@ class SectorContext:
     sector_poly_m: Polygon | LineString
     buffered_poly_m: Polygon
     prepared_buffered_m: object
+    relaxed_poly_m: Polygon
+    prepared_relaxed_m: object
     end_lat: float
     end_lon: float
 
@@ -41,6 +44,14 @@ class SectorContext:
     def contains_latlon(self, lat: float, lon: float) -> bool:
         x, y = self.to_local.transform(lon, lat)
         return bool(self.prepared_buffered_m.covers(Point(x, y)))
+
+    def contains_relaxed_latlon(self, lat: float, lon: float) -> bool:
+        x, y = self.to_local.transform(lon, lat)
+        return bool(self.prepared_relaxed_m.covers(Point(x, y)))
+
+    def distance_outside_sector_xy(self, x_m: float, y_m: float) -> float:
+        """Metric distance (m) outside the unbuffered sector polygon (0.0 if inside)."""
+        return float(self.sector_poly_m.distance(Point(x_m, y_m)))
 
     def polar_from_xy(self, x: float, y: float) -> tuple[float, float]:
         """Return (radius_m, compass_bearing_deg) from origin E=(0,0) in local AEQD."""
@@ -106,6 +117,7 @@ def derive_sector(
     target_distance_km: Optional[float] = None,
     sector_buffer_m: float = SECTOR_BUFFER_METERS,
     end_buffer_m: float = END_POINT_BUFFER_METERS,
+    max_outside_m: float = MAX_OUTSIDE_SECTOR_METERS,
 ) -> SectorContext:
     """
     Derive the polar Search Sector Polygon centered at End Point E from S1 and S2,
@@ -179,22 +191,30 @@ def derive_sector(
     end_circle_m = Point(0.0, 0.0).buffer(end_buffer_m, quad_segs=16)
     buffered_poly_m = buffered_sector_m.union(end_circle_m)
 
-    # Convert buffered exterior ring back to WGS84 [lat, lon]
-    ext_coords = list(buffered_poly_m.exterior.coords)
-    buffered_latlon: list[list[float]] = []
-    min_lat, min_lon = 90.0, 180.0
-    max_lat, max_lon = -90.0, -180.0
-    for bx, by in ext_coords:
-        blon, blat = to_wgs84.transform(bx, by)
-        buffered_latlon.append([float(blat), float(blon)])
-        if blat < min_lat:
-            min_lat = float(blat)
-        if blat > max_lat:
-            max_lat = float(blat)
-        if blon < min_lon:
-            min_lon = float(blon)
-        if blon > max_lon:
-            max_lon = float(blon)
+    relaxed_eff = max(sector_buffer_m, max_outside_m)
+    relaxed_poly_m = sector_poly_m.buffer(relaxed_eff, quad_segs=16).union(
+        Point(0.0, 0.0).buffer(max(end_buffer_m, relaxed_eff), quad_segs=16)
+    )
+
+    def _ring_to_latlon_and_bbox(poly: Polygon) -> tuple[list[list[float]], tuple[float, float, float, float]]:
+        pts: list[list[float]] = []
+        mn_lat, mn_lon = 90.0, 180.0
+        mx_lat, mx_lon = -90.0, -180.0
+        for bx, by in poly.exterior.coords:
+            blon, blat = to_wgs84.transform(bx, by)
+            pts.append([float(blat), float(blon)])
+            if blat < mn_lat:
+                mn_lat = float(blat)
+            if blat > mx_lat:
+                mx_lat = float(blat)
+            if blon < mn_lon:
+                mn_lon = float(blon)
+            if blon > mx_lon:
+                mx_lon = float(blon)
+        return pts, (mn_lat, mn_lon, mx_lat, mx_lon)
+
+    buffered_latlon, nominal_bbox = _ring_to_latlon_and_bbox(buffered_poly_m)
+    relaxed_latlon, relaxed_bbox = _ring_to_latlon_and_bbox(relaxed_poly_m)
 
     r_max_km = r_max_m / 1000.0
     auto_min_km = round(r_max_km * AUTO_DISTANCE_MIN_MULT, 2)
@@ -217,7 +237,9 @@ def derive_sector(
         closer_start_label=closer_label,
         sector_polygon=sector_latlon,
         buffered_polygon=buffered_latlon,
-        bbox=(min_lat, min_lon, max_lat, max_lon),
+        relaxed_polygon=relaxed_latlon,
+        bbox=nominal_bbox,
+        relaxed_bbox=relaxed_bbox,
         auto_distance_min_km=auto_min_km,
         auto_distance_max_km=auto_max_km,
         target_distance_km=target_distance_km,
@@ -230,6 +252,8 @@ def derive_sector(
         sector_poly_m=sector_poly_m,
         buffered_poly_m=buffered_poly_m,
         prepared_buffered_m=prep(buffered_poly_m),
+        relaxed_poly_m=relaxed_poly_m,
+        prepared_relaxed_m=prep(relaxed_poly_m),
         end_lat=end_point.lat,
         end_lon=end_point.lon,
     )

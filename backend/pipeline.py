@@ -11,6 +11,7 @@ import httpx
 from backend.config import (
     END_POINT_BUFFER_METERS,
     HTTP_USER_AGENT,
+    MAX_OUTSIDE_SECTOR_METERS,
     SECTOR_BUFFER_METERS,
 )
 from backend.elevation import enrich_graph_elevation
@@ -117,7 +118,9 @@ async def run_route_pipeline(
             10.0,
             "Querying OpenStreetMap Overpass API (or checking local disk cache)...",
         )
-        overpass_data, cache_hit = await fetch_overpass_data(g.bbox, client=client)
+        overpass_data, cache_hit = await fetch_overpass_data(
+            g.relaxed_bbox or g.bbox, client=client
+        )
         src_note = "local disk cache hit" if cache_hit else "Overpass API download"
         await emit(
             2,
@@ -148,31 +151,31 @@ async def run_route_pipeline(
             return len(starts) > 0
 
         connectivity_warnings: list[str] = []
-        graph = build_sector_graph(overpass_data, sector_ctx)
+        graph = build_sector_graph(overpass_data, sector_ctx, include_relaxed=True)
         if not _is_connected(graph, sector_ctx):
             nominal_polygon = sector_ctx.geometry.sector_polygon
-            for sb, eb in ((350.0, 450.0), (600.0, 750.0), (1200.0, 1200.0), (2000.0, 2000.0)):
+            for sb, eb in ((2500.0, 2500.0), (4000.0, 4000.0)):
                 wide_ctx = derive_sector(
                     end_loc,
                     s1_loc,
                     s2_loc,
                     target_distance_km=target_distance_km,
-                    sector_buffer_m=sb,
-                    end_buffer_m=eb,
+                    sector_buffer_m=SECTOR_BUFFER_METERS,
+                    end_buffer_m=END_POINT_BUFFER_METERS,
+                    max_outside_m=sb,
                 )
                 wide_ctx.geometry.sector_polygon = nominal_polygon
-                wide_graph = build_sector_graph(overpass_data, wide_ctx)
-                if not _is_connected(wide_graph, wide_ctx) and sb >= 1200.0:
-                    # Fetch wider Overpass bbox only if local bbox lacked perimeter connectors
-                    overpass_data, _ = await fetch_overpass_data(wide_ctx.geometry.bbox, client=client)
-                    wide_graph = build_sector_graph(overpass_data, wide_ctx)
+                overpass_data, _ = await fetch_overpass_data(
+                    wide_ctx.geometry.relaxed_bbox or wide_ctx.geometry.bbox,
+                    client=client,
+                )
+                wide_graph = build_sector_graph(overpass_data, wide_ctx, include_relaxed=True)
                 if _is_connected(wide_graph, wide_ctx):
                     sector_ctx = wide_ctx
                     graph = wide_graph
                     warn_msg = (
-                        f"Warning: Strict {SECTOR_BUFFER_METERS:.0f}m sector buffer was disconnected near "
-                        f"End Point E (narrow apex or crossing bottleneck); widened perimeter buffer to "
-                        f"{sb:.0f}m to restore trail connectivity."
+                        f"Warning: {MAX_OUTSIDE_SECTOR_METERS:.0f}m search corridor was disconnected near "
+                        f"End Point E; widened perimeter allowance to {sb:.0f}m to restore connectivity."
                     )
                     connectivity_warnings.append(warn_msg)
                     await emit(3, "Elevation Tiles", 24.0, warn_msg, level="warning")

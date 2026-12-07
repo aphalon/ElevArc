@@ -279,7 +279,20 @@
     setAnchorMarker("start1", sec.start1.lat, sec.start1.lon);
     setAnchorMarker("start2", sec.start2.lat, sec.start2.lon);
 
-    // Buffered sector polygon (subtle outer boundary)
+    // 1.5 km hill-hunting allowance outer boundary
+    if (sec.relaxed_polygon && sec.relaxed_polygon.length > 2) {
+      L.polygon(sec.relaxed_polygon, {
+        color: "#64748b",
+        weight: 1,
+        dashArray: "2 5",
+        fill: false,
+        opacity: 0.7,
+      })
+        .bindTooltip("1.5 km outside-sector hill allowance")
+        .addTo(sectorLayer);
+    }
+
+    // Buffered sector polygon (nominal 150m/250m boundary)
     if (sec.buffered_polygon && sec.buffered_polygon.length > 2) {
       L.polygon(sec.buffered_polygon, {
         color: "#38bdf8",
@@ -456,10 +469,16 @@
         <div class="stat-label">B / Minor Road %</div>
         <div class="stat-value" style="color:#fbbf24">${st.connector_road_pct.toFixed(1)}%</div>
       </div>
-      <div class="stat-box wide">
-        <div class="stat-label">Longest A-Road Segment</div>
+      <div class="stat-box">
+        <div class="stat-label">Longest A-Road</div>
         <div class="stat-value" style="color:${st.longest_a_road_segment_m > 250 ? '#fbbf24' : (st.longest_a_road_segment_m > 0 ? '#f87171' : '#e8eef4')}">
-          ${st.longest_a_road_segment_m.toFixed(1)} m (${st.longest_a_road_segment_m > 250 ? 'exceeds 250 m ideal' : 'ideal ≤ 250 m'})
+          ${st.longest_a_road_segment_m.toFixed(0)} m (${st.longest_a_road_segment_m > 250 ? '>250m' : '≤250m'})
+        </div>
+      </div>
+      <div class="stat-box">
+        <div class="stat-label">Max Outside Sector</div>
+        <div class="stat-value">
+          ${st.max_outside_sector_m.toFixed(0)} m (${st.outside_sector_pct.toFixed(0)}%)
         </div>
       </div>
     `;
