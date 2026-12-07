@@ -331,6 +331,18 @@ input:focus, select:focus {
   color: #fca5a5;
 }
 
+.log-line.warning {
+  color: #fcd34d;
+}
+
+.warning-card {
+  background: rgba(245, 158, 11, 0.14);
+  border: 1px solid var(--amber);
+  color: #fde68a;
+  font-size: 0.8rem;
+  line-height: 1.4;
+}
+
 .alternatives-list {
   display: flex;
   flex-direction: column;

@@ -55,6 +55,7 @@ async def run_route_pipeline(
         message: str,
         best_ascent_m: Optional[float] = None,
         best_distance_km: Optional[float] = None,
+        level: str = "info",
     ) -> None:
         if on_progress is not None:
             await on_progress(
@@ -63,6 +64,7 @@ async def run_route_pipeline(
                     stage_name=stage_name,
                     percent=round(percent, 1),
                     message=message,
+                    level=level,  # type: ignore[arg-type]
                     elapsed_s=round(time.perf_counter() - t0, 2),
                     best_ascent_m=best_ascent_m,
                     best_distance_km=best_distance_km,
@@ -196,11 +198,21 @@ async def run_route_pipeline(
             )
             await asyncio.sleep(0)
 
-        routes, sampled_starts = await solve_sector_routes(
+        async def on_warning(warn_msg: str) -> None:
+            await emit(
+                5,
+                "Sector Route Search",
+                65.0,
+                warn_msg,
+                level="warning",
+            )
+
+        routes, sampled_starts, warnings = await solve_sector_routes(
             graph=graph,
             sector_ctx=sector_ctx,
             target_distance_km=target_distance_km,
             progress_cb=on_search_progress,
+            warning_cb=on_warning,
         )
 
         best = routes[0]
@@ -221,6 +233,7 @@ async def run_route_pipeline(
             sector=sector_ctx.geometry,
             sampled_starts=sampled_starts,
             routes=routes,
+            warnings=warnings,
             graph_nodes_count=len(graph.nodes),
             graph_edges_count=graph.edge_count,
             tiles_total=total_tiles,

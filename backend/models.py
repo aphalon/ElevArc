@@ -86,6 +86,7 @@ class ProgressEvent(BaseModel):
     stage_name: str
     percent: float = Field(..., ge=0.0, le=100.0)
     message: str
+    level: Literal["info", "warning"] = "info"
     elapsed_s: float = 0.0
     best_ascent_m: Optional[float] = None
     best_distance_km: Optional[float] = None
@@ -95,6 +96,7 @@ class RouteGenerationResult(BaseModel):
     sector: SectorGeometry
     sampled_starts: list[LatLon]
     routes: list[RouteCandidate]
+    warnings: list[str] = Field(default_factory=list)
     graph_nodes_count: int
     graph_edges_count: int
     tiles_total: int

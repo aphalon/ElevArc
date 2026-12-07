@@ -147,11 +147,69 @@ async def test_solve_sector_routes_maximizes_climb_and_returns_alternatives():
         d = math.hypot(nu.x_m - nv.x_m, nu.y_m - nv.y_m)
         _add_edge(g, eid, u, v, tier=tier, length_m=d)
 
-    routes, starts = await solve_sector_routes(g, ctx)
+    routes, starts, warnings = await solve_sector_routes(g, ctx)
     assert len(routes) >= 2
     assert len(starts) >= 2
+    assert warnings == []
     # Winner should climb the 460m peak rather than staying on the flat 160m valley
     assert routes[0].stats.total_ascent_m >= 250.0
     assert routes[0].stats.longest_a_road_segment_m <= 250.0
     assert routes[0].rank == 1
+
+
+@pytest.mark.asyncio
+async def test_solve_sector_routes_relaxes_250m_a_road_ideal_with_warning():
+    """
+    When no route satisfies <= 250m consecutive A-road, solve_sector_routes should
+    fall back to minimizing A-road usage and emit a warning instead of failing.
+    """
+    end = GeocodedLocation(query="E", lat=53.35, lon=-1.75, label="E", source="coordinates")
+    s1_lat, s1_lon = geodesic_destination(end.lat, end.lon, 350.0, 1500.0)
+    s2_lat, s2_lon = geodesic_destination(end.lat, end.lon, 25.0, 1500.0)
+    ctx = derive_sector(
+        end,
+        GeocodedLocation(query="S1", lat=s1_lat, lon=s1_lon, label="S1", source="coordinates"),
+        GeocodedLocation(query="S2", lat=s2_lat, lon=s2_lon, label="S2", source="coordinates"),
+    )
+
+    g = RoutingGraph()
+
+    def add_pt(nid: int, bearing: float, dist_m: float, ele: float):
+        lat, lon = geodesic_destination(end.lat, end.lon, bearing, dist_m)
+        x_m, y_m = ctx.latlon_to_xy(lat, lon)
+        g.nodes[nid] = GraphNode(id=nid, lat=lat, lon=lon, x_m=x_m, y_m=y_m, elevation_m=ele)
+        g.adj.setdefault(nid, [])
+
+    # End node E and valley junction across A-road bridge
+    add_pt(1, 0.0, 0.0, 100.0)
+    add_pt(2, 5.0, 350.0, 120.0)     # 350m A-road bridge (> 250m ideal)
+    add_pt(3, 15.0, 800.0, 120.0)    # 800m longer A-road alternative
+    # Trail ridge beyond bridge
+    add_pt(10, 352.0, 1500.0, 200.0)
+    add_pt(11, 5.0, 1100.0, 340.0)
+    add_pt(12, 22.0, 1500.0, 210.0)
+
+    # Mandatory A-road bottleneck from valley to E (350m shorter vs 800m longer)
+    _add_edge(g, 1, 2, 1, tier=3, length_m=350.0)
+    _add_edge(g, 2, 3, 1, tier=3, length_m=800.0)
+    # Trails on the hill side
+    _add_edge(g, 3, 10, 11, tier=1, length_m=550.0)
+    _add_edge(g, 4, 11, 2, tier=1, length_m=750.0)
+    _add_edge(g, 5, 12, 11, tier=1, length_m=600.0)
+    _add_edge(g, 6, 12, 3, tier=1, length_m=720.0)
+
+    cb_warnings: list[str] = []
+
+    async def capture_warning(msg: str) -> None:
+        cb_warnings.append(msg)
+
+    routes, _starts, warnings = await solve_sector_routes(
+        g, ctx, warning_cb=capture_warning
+    )
+    assert len(routes) >= 1
+    assert len(warnings) == 1
+    assert "250m" in warnings[0]
+    assert cb_warnings == warnings
+    # Must choose the shorter 350m A-road segment rather than the 800m one
+    assert routes[0].stats.longest_a_road_segment_m == pytest.approx(350.0)
 

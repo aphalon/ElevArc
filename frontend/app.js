@@ -27,6 +27,7 @@
   const statusLog = document.getElementById("status-log");
 
   const alternativesPanel = document.getElementById("alternatives-panel");
+  const warningsPanel = document.getElementById("warnings-panel");
   const alternativesList = document.getElementById("alternatives-list");
   const sectorMeta = document.getElementById("sector-meta");
 
@@ -141,9 +142,9 @@
     ], { padding: [50, 50] });
   });
 
-  function appendLog(text, isError = false) {
+  function appendLog(text, kind = "") {
     const div = document.createElement("div");
-    div.className = "log-line" + (isError ? " error" : "");
+    div.className = "log-line" + (kind ? ` ${kind}` : "");
     div.textContent = text;
     statusLog.appendChild(div);
     statusLog.scrollTop = statusLog.scrollHeight;
@@ -176,7 +177,7 @@
     }
     stopTimer();
     setRunningState(false);
-    appendLog("Search cancelled by user.", true);
+    appendLog("Search cancelled by user.", "error");
   });
 
   form.addEventListener("submit", (e) => {
@@ -197,6 +198,8 @@
       : `${distValInput.value}${distUnitSelect.value}`;
 
     statusPanel.classList.remove("hidden");
+    warningsPanel.classList.add("hidden");
+    warningsPanel.innerHTML = "";
     alternativesPanel.classList.add("hidden");
     statsPanel.classList.add("hidden");
     liveBestPill.classList.add("hidden");
@@ -223,7 +226,10 @@
       statusStage.textContent = `Stage ${data.stage}/6: ${data.stage_name}`;
       progressBar.style.width = `${data.percent}%`;
       progressPercent.textContent = `${Math.round(data.percent)}%`;
-      appendLog(`[${data.elapsed_s.toFixed(1)}s] ${data.message}`);
+      appendLog(
+        `[${data.elapsed_s.toFixed(1)}s] ${data.message}`,
+        data.level === "warning" ? "warning" : ""
+      );
       if (data.best_ascent_m !== null && data.best_distance_km !== null) {
         liveBestPill.textContent = `Best: ${Math.round(data.best_ascent_m)}m / ${data.best_distance_km.toFixed(1)}km`;
         liveBestPill.classList.remove("hidden");
@@ -252,7 +258,7 @@
       currentEventSource = null;
       stopTimer();
       setRunningState(false);
-      appendLog(`Error: ${msg}`, true);
+      appendLog(`Error: ${msg}`, "error");
     });
   });
 
@@ -335,6 +341,14 @@
     });
 
     sectorMeta.textContent = `Rmax ${(sec.r_max_m / 1000).toFixed(1)}km · ${sec.delta_theta_deg.toFixed(0)}°`;
+
+    if (result.warnings && result.warnings.length > 0) {
+      warningsPanel.innerHTML = result.warnings.map((w) => `<div>⚠ ${w}</div>`).join("");
+      warningsPanel.classList.remove("hidden");
+    } else {
+      warningsPanel.classList.add("hidden");
+      warningsPanel.innerHTML = "";
+    }
 
     // Render alternatives list
     alternativesList.innerHTML = "";
@@ -444,8 +458,8 @@
       </div>
       <div class="stat-box wide">
         <div class="stat-label">Longest A-Road Segment</div>
-        <div class="stat-value" style="color:${st.longest_a_road_segment_m > 0 ? '#f87171' : '#e8eef4'}">
-          ${st.longest_a_road_segment_m.toFixed(1)} m (cap 250 m)
+        <div class="stat-value" style="color:${st.longest_a_road_segment_m > 250 ? '#fbbf24' : (st.longest_a_road_segment_m > 0 ? '#f87171' : '#e8eef4')}">
+          ${st.longest_a_road_segment_m.toFixed(1)} m (${st.longest_a_road_segment_m > 250 ? 'exceeds 250 m ideal' : 'ideal ≤ 250 m'})
         </div>
       </div>
     `;

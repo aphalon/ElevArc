@@ -55,6 +55,10 @@ async def _run_cli(args: argparse.Namespace) -> int:
 
     best = result.routes[0]
     s = best.stats
+    if result.warnings:
+        print("", flush=True)
+        for w in result.warnings:
+            print(f"[WARNING] {w}", file=sys.stderr, flush=True)
     print("\n=== ClimbArc Best Route Summary ===", flush=True)
     print(f"Chosen Start     : {s.chosen_start_label} ({s.chosen_start_lat:.5f}, {s.chosen_start_lon:.5f})")
     print(f"Total Distance   : {s.total_distance_km:.2f} km")

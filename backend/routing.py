@@ -77,11 +77,11 @@ def find_nearest_node(
 def reachable_component_from_end(
     graph: RoutingGraph,
     end_node_id: int,
-    max_a_road_m: float = MAX_CONSECUTIVE_A_ROAD_METERS,
+    max_a_road_m: Optional[float] = MAX_CONSECUTIVE_A_ROAD_METERS,
 ) -> set[int]:
     """
-    BFS from end_node_id respecting the consecutive A-road hard cap so we only
-    consider nodes that can legally reach E.
+    BFS from end_node_id respecting an optional consecutive A-road cap so we only
+    consider nodes that can reach E.
     """
     visited_best_a: dict[int, float] = {end_node_id: 0.0}
     queue: list[tuple[int, float]] = [(end_node_id, 0.0)]
@@ -92,7 +92,7 @@ def reachable_component_from_end(
         for edge in graph.adj.get(u, ()):
             if edge.tier == 3:
                 next_a = consec_a + edge.length_m
-                if next_a > max_a_road_m:
+                if max_a_road_m is not None and next_a > max_a_road_m:
                     continue
             else:
                 next_a = 0.0
@@ -108,7 +108,7 @@ def constrained_astar(
     start_id: int,
     goal_id: int,
     initial_consec_a_m: float = 0.0,
-    max_a_road_m: float = MAX_CONSECUTIVE_A_ROAD_METERS,
+    max_a_road_m: Optional[float] = MAX_CONSECUTIVE_A_ROAD_METERS,
     forbidden_edges: Optional[set[int]] = None,
     forbidden_nodes: Optional[set[int]] = None,
     hill_seeking: bool = True,
@@ -116,7 +116,8 @@ def constrained_astar(
 ) -> Optional[PathResult]:
     """
     Constraint-aware A* enforcing:
-      1. Consecutive Tier 3 (A-road) distance <= max_a_road_m (resets to 0 on Tier 1/2).
+      1. Consecutive Tier 3 (A-road) distance <= max_a_road_m when set (resets to 0 on Tier 1/2),
+         or heavily minimizing Tier 3 usage when max_a_road_m is None.
       2. Simple path (no forbidden edges or forbidden interior nodes).
     """
     if start_id == goal_id:
@@ -196,12 +197,15 @@ def constrained_astar(
 
             if edge.tier == 3:
                 next_a = consec_a + edge.length_m
-                if next_a > max_a_road_m + 1e-9:
+                if max_a_road_m is not None and next_a > max_a_road_m + 1e-9:
                     continue
             else:
                 next_a = 0.0
 
             mult = _tier_cost_multiplier(edge.tier)
+            if edge.tier == 3 and max_a_road_m is None:
+                # Relaxed mode: strongly minimize A-road usage, especially beyond the 250m ideal
+                mult = 20.0 if next_a > MAX_CONSECUTIVE_A_ROAD_METERS else 12.0
             v_node = graph.nodes[v]
             if hill_seeking and edge.tier == 1:
                 climb = max(0.0, v_node.elevation_m - u_node.elevation_m)
@@ -251,6 +255,7 @@ def sample_candidate_starts(
     graph: RoutingGraph,
     sector_ctx: SectorContext,
     reachable_nodes: set[int],
+    end_node_id: Optional[int] = None,
     n_arc_bins: int = 13,
 ) -> list[tuple[int, str]]:
     """
@@ -264,11 +269,22 @@ def sample_candidate_starts(
     theta_start = geom.theta_start_deg
     delta_theta = geom.delta_theta_deg
 
+    # Never allow start candidates to snap onto E or right beside E
+    min_start_r = max(150.0, r_min * 0.25)
+    outer_reachable = {
+        nid
+        for nid in reachable_nodes
+        if nid != end_node_id
+        and math.hypot(graph.nodes[nid].x_m, graph.nodes[nid].y_m) >= min_start_r
+    }
+    if not outer_reachable:
+        return []
+
     s1_node = find_nearest_node(
-        graph, geom.start1.lat, geom.start1.lon, prefer_tiers={1, 2}, allowed_nodes=reachable_nodes
+        graph, geom.start1.lat, geom.start1.lon, prefer_tiers={1, 2}, allowed_nodes=outer_reachable
     )
     s2_node = find_nearest_node(
-        graph, geom.start2.lat, geom.start2.lon, prefer_tiers={1, 2}, allowed_nodes=reachable_nodes
+        graph, geom.start2.lat, geom.start2.lon, prefer_tiers={1, 2}, allowed_nodes=outer_reachable
     )
 
     candidates: list[tuple[int, str]] = []
@@ -536,7 +552,12 @@ def _assemble_candidate(
 
     # Exact scoring formula:
     # Score = (total_ascent_m * 12) + (ascent_per_km * 25) - road_tier_penalties - target_distance_deviation_penalty
-    road_tier_penalties = (t2_m / 1000.0) * 180.0 + (t3_m / 100.0) * 120.0
+    excess_a_m = max(0.0, longest_a_m - MAX_CONSECUTIVE_A_ROAD_METERS)
+    road_tier_penalties = (
+        (t2_m / 1000.0) * 180.0
+        + (t3_m / 100.0) * 120.0
+        + excess_a_m * 40.0
+    )
 
     geom = sector_ctx.geometry
     if target_distance_km is not None:
@@ -591,28 +612,22 @@ def _assemble_candidate(
     )
 
 
-async def solve_sector_routes(
+async def _run_arc_search(
     graph: RoutingGraph,
     sector_ctx: SectorContext,
-    target_distance_km: Optional[float] = None,
-    max_a_road_m: float = MAX_CONSECUTIVE_A_ROAD_METERS,
-    progress_cb: Optional[Callable[[int, int, Optional[float], Optional[float]], Awaitable[None]]] = None,
-) -> tuple[list[RouteCandidate], list[LatLon]]:
-    """
-    Execute the multi-waypoint hill-hunting beam search across sampled start nodes
-    along the outer arc and return the winning route + 2-3 diverse alternatives.
-    """
+    end_node_id: int,
+    target_distance_km: Optional[float],
+    pass_max_a_road_m: Optional[float],
+    progress_cb: Optional[Callable[[int, int, Optional[float], Optional[float]], Awaitable[None]]],
+) -> tuple[list[tuple[int, RouteCandidate]], list[LatLon]]:
+    """Run one multi-waypoint beam-search pass across arc starts for a given A-road cap."""
     geom = sector_ctx.geometry
-    end_node_id = find_nearest_node(
-        graph, geom.end_point.lat, geom.end_point.lon, prefer_tiers={1, 2}
+    reachable = reachable_component_from_end(graph, end_node_id, max_a_road_m=pass_max_a_road_m)
+    candidate_starts = sample_candidate_starts(
+        graph, sector_ctx, reachable, end_node_id=end_node_id
     )
-    if end_node_id is None:
-        raise RuntimeError("No routable OSM ways found near End Point E inside the sector.")
-
-    reachable = reachable_component_from_end(graph, end_node_id, max_a_road_m=max_a_road_m)
-    candidate_starts = sample_candidate_starts(graph, sector_ctx, reachable)
     if not candidate_starts:
-        raise RuntimeError("No accessible Tier 1/2 start nodes found along the search sector arc.")
+        return [], []
 
     hill_waypoints = identify_hill_waypoints(graph, sector_ctx, reachable, end_node_id)
 
@@ -671,7 +686,7 @@ async def solve_sector_routes(
                     cur_id,
                     end_node_id,
                     initial_consec_a_m=consec_a,
-                    max_a_road_m=max_a_road_m,
+                    max_a_road_m=pass_max_a_road_m,
                     forbidden_edges=used_edges,
                     forbidden_nodes=used_nodes,
                     hill_seeking=hill_mode,
@@ -679,7 +694,8 @@ async def solve_sector_routes(
                 )
                 if close_leg is None:
                     continue
-                if dist_m + close_leg.total_distance_m > max_budget_m * 1.20:
+                total_cand_m = dist_m + close_leg.total_distance_m
+                if total_cand_m < 10.0 or total_cand_m > max_budget_m * 1.20:
                     continue
                 cand = _assemble_candidate(
                     graph=graph,
@@ -732,7 +748,7 @@ async def solve_sector_routes(
                         cur_id,
                         wid,
                         initial_consec_a_m=consec_a,
-                        max_a_road_m=max_a_road_m,
+                        max_a_road_m=pass_max_a_road_m,
                         forbidden_edges=used_edges,
                         forbidden_nodes=used_nodes,
                         hill_seeking=True,
@@ -799,9 +815,61 @@ async def solve_sector_routes(
         if progress_cb is not None:
             await progress_cb(idx, total_starts, best_ascent_so_far, best_dist_so_far)
 
+    return all_candidates, sampled_start_latlons
+
+
+async def solve_sector_routes(
+    graph: RoutingGraph,
+    sector_ctx: SectorContext,
+    target_distance_km: Optional[float] = None,
+    max_a_road_m: float = MAX_CONSECUTIVE_A_ROAD_METERS,
+    progress_cb: Optional[Callable[[int, int, Optional[float], Optional[float]], Awaitable[None]]] = None,
+    warning_cb: Optional[Callable[[str], Awaitable[None]]] = None,
+) -> tuple[list[RouteCandidate], list[LatLon], list[str]]:
+    """
+    Execute the multi-waypoint hill-hunting beam search across sampled start nodes
+    along the outer arc and return the winning route + 2-3 diverse alternatives.
+    Treats the <= 250m consecutive A-road rule as an ideal: if no route satisfies it,
+    falls back to minimizing A-road usage and emits a warning instead of failing.
+    """
+    geom = sector_ctx.geometry
+    end_node_id = find_nearest_node(
+        graph, geom.end_point.lat, geom.end_point.lon, prefer_tiers={1, 2}
+    )
+    if end_node_id is None:
+        raise RuntimeError("No routable OSM ways found near End Point E inside the sector.")
+
+    warnings: list[str] = []
+    all_candidates, sampled_start_latlons = await _run_arc_search(
+        graph=graph,
+        sector_ctx=sector_ctx,
+        end_node_id=end_node_id,
+        target_distance_km=target_distance_km,
+        pass_max_a_road_m=max_a_road_m,
+        progress_cb=progress_cb,
+    )
+
+    if not all_candidates:
+        warn_msg = (
+            f"Warning: No valid route could be found satisfying the sector boundary and "
+            f"<= {max_a_road_m:.0f}m A-road ideal; minimizing A-road usage instead."
+        )
+        warnings.append(warn_msg)
+        if warning_cb is not None:
+            await warning_cb(warn_msg)
+
+        all_candidates, sampled_start_latlons = await _run_arc_search(
+            graph=graph,
+            sector_ctx=sector_ctx,
+            end_node_id=end_node_id,
+            target_distance_km=target_distance_km,
+            pass_max_a_road_m=None,
+            progress_cb=progress_cb,
+        )
+
     if not all_candidates:
         raise RuntimeError(
-            "No valid route could be found satisfying the sector boundary and <= 250m A-road rule."
+            "No routable path could be found inside the search sector to End Point E."
         )
 
     # Sort all valid routes by score descending
@@ -842,4 +910,4 @@ async def solve_sector_routes(
                 if len(selected_routes) >= 3:
                     break
 
-    return selected_routes, sampled_start_latlons
+    return selected_routes, sampled_start_latlons, warnings
