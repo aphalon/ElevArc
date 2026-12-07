@@ -1,6 +1,20 @@
 """Configuration constants and defaults for ClimbArc."""
 
+import os
 from pathlib import Path
+
+
+def normalize_base_path(raw: str | None) -> str:
+    """Normalize a URL prefix like 'ElevArc/' or '/ElevArc' into '/ElevArc' or ''."""
+    if not raw:
+        return ""
+    cleaned = raw.strip().strip("/")
+    return f"/{cleaned}" if cleaned else ""
+
+
+BASE_PATH = normalize_base_path(
+    os.getenv("BASE_PATH") or os.getenv("CLIMBARC_BASE_PATH") or ""
+)
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 FRONTEND_DIR = PROJECT_ROOT / "frontend"

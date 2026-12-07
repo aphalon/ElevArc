@@ -1,6 +1,11 @@
 (() => {
   "use strict";
 
+  function apiUrl(relativePath) {
+    const clean = relativePath.replace(/^\/+/, "");
+    return new URL(clean, document.baseURI).toString();
+  }
+
   // DOM references
   const form = document.getElementById("route-form");
   const endInput = document.getElementById("end-input");
@@ -210,7 +215,7 @@
       distance: distParam,
     });
 
-    const es = new EventSource(`/api/generate-route-stream?${qs.toString()}`);
+    const es = new EventSource(apiUrl(`api/generate-route-stream?${qs.toString()}`));
     currentEventSource = es;
 
     es.addEventListener("progress", (ev) => {
@@ -534,7 +539,7 @@
   downloadGpxBtn.addEventListener("click", async () => {
     if (!currentResult || !currentResult.routes[activeRouteIdx]) return;
     const route = currentResult.routes[activeRouteIdx];
-    const resp = await fetch("/api/export-gpx", {
+    const resp = await fetch(apiUrl("api/export-gpx"), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({

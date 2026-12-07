@@ -1,0 +1,35 @@
+services:
+  climbarc:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: climbarc
+    ports:
+      - "8000:8000"
+    environment:
+      # Sub-URL prefix when served directly or passed through by a reverse proxy
+      # (e.g. http://localhost:8000/ElevArc). Leave empty ("") for root "/"
+      # or when your reverse proxy strips the prefix and sets X-Forwarded-Prefix.
+      BASE_PATH: /ElevArc
+      PORT: "8000"
+    volumes:
+      # Persist Overpass & AWS Terrarium DEM caches across container restarts
+      - ./data/cache:/app/data/cache
+    restart: unless-stopped
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health')",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    # Example Traefik labels if using a reverse proxy that keeps /ElevArc:
+    # labels:
+    #   - "traefik.enable=true"
+    #   - "traefik.http.routers.climbarc.rule=PathPrefix(`/ElevArc`)"
+    #   - "traefik.http.services.climbarc.loadbalancer.server.port=8000"
