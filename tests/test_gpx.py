@@ -3,6 +3,7 @@
 from fastapi.testclient import TestClient
 import gpxpy
 import pytest
+import re
 
 from backend.gpx import build_gpx_xml
 from backend.main import app
@@ -64,6 +65,10 @@ def test_fastapi_health_and_export_gpx():
     )
     assert gpx_resp.status_code == 200
     assert "application/gpx+xml" in gpx_resp.headers["content-type"]
+    assert re.fullmatch(
+        r'attachment; filename="Test_Export_\d{14}\.gpx"',
+        gpx_resp.headers["content-disposition"],
+    )
     parsed = gpxpy.parse(gpx_resp.text)
     assert len(parsed.tracks[0].segments[0].points) == 2
     assert parsed.tracks[0].segments[0].points[0].elevation == pytest.approx(210.5)

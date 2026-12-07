@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import datetime
 import json
 from typing import Optional
 
@@ -141,10 +142,11 @@ def create_app(base_path: Optional[str] = None) -> FastAPI:
             "".join(c if c.isalnum() or c in "-_" else "_" for c in req.name).strip("_")
             or "elevarc_route"
         )
+        timestamp = datetime.now().strftime("%Y%m%d%H%M%S")
         return Response(
             content=xml,
             media_type="application/gpx+xml",
-            headers={"Content-Disposition": f'attachment; filename="{safe_name}.gpx"'},
+            headers={"Content-Disposition": f'attachment; filename="{safe_name}_{timestamp}.gpx"'},
         )
 
     async def render_index(request: Request) -> HTMLResponse:
