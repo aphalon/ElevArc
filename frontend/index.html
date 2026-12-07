@@ -3,9 +3,186 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>ClimbArc</title>
+  <title>ClimbArc — Elevation-Maximizing Trail Route Planner</title>
+  <link
+    rel="stylesheet"
+    href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+    integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY="
+    crossorigin=""
+  />
+  <link rel="stylesheet" href="/static/styles.css" />
 </head>
 <body>
-  <div id="app">ClimbArc initializing...</div>
+  <div class="app-shell">
+    <!-- Left Sidebar -->
+    <aside class="sidebar">
+      <header class="brand">
+        <div class="brand-logo">
+          <svg viewBox="0 0 28 28" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2.2">
+            <path d="M3 22 L10 9 L15 16 L20 6 L25 22 Z" stroke-linejoin="round" />
+            <path d="M3 22 Q14 2 25 22" stroke-dasharray="2.5 2.5" opacity="0.65" />
+          </svg>
+        </div>
+        <div>
+          <h1>ClimbArc</h1>
+          <p class="subtitle">Sector-Bounded Trail Climb Finder</p>
+        </div>
+      </header>
+
+      <form id="route-form" class="card form-card">
+        <div class="section-header">
+          <span>Route Anchors</span>
+          <button type="button" id="preset-btn" class="btn-link" title="Load Peak District sample coordinates">
+            Load Peak District Demo
+          </button>
+        </div>
+
+        <div class="pin-mode-bar" role="group" aria-label="Map click mode">
+          <span class="pin-mode-label">Map Click Sets:</span>
+          <button type="button" class="pin-mode-btn active" data-target="end">End (E)</button>
+          <button type="button" class="pin-mode-btn" data-target="start1">Start 1</button>
+          <button type="button" class="pin-mode-btn" data-target="start2">Start 2</button>
+        </div>
+
+        <label class="field">
+          <span class="field-label">
+            <span class="dot dot-end"></span> End Point (E) — Destination
+          </span>
+          <input
+            type="text"
+            id="end-input"
+            placeholder="UK postcode, 'lat, lon', or click map"
+            required
+          />
+        </label>
+
+        <label class="field">
+          <span class="field-label">
+            <span class="dot dot-s1"></span> Start Point 1 (S1) — Wedge Edge 1
+          </span>
+          <input
+            type="text"
+            id="start1-input"
+            placeholder="UK postcode, 'lat, lon', or click map"
+            required
+          />
+        </label>
+
+        <label class="field">
+          <span class="field-label">
+            <span class="dot dot-s2"></span> Start Point 2 (S2) — Wedge Edge 2
+          </span>
+          <input
+            type="text"
+            id="start2-input"
+            placeholder="UK postcode, 'lat, lon', or click map"
+            required
+          />
+        </label>
+
+        <div class="field">
+          <span class="field-label">Target Distance</span>
+          <div class="distance-row">
+            <label class="auto-toggle">
+              <input type="checkbox" id="auto-distance" checked />
+              <span>Auto (1.35×–1.80× R<sub>max</sub>)</span>
+            </label>
+            <div class="distance-manual" id="distance-manual">
+              <input
+                type="number"
+                id="distance-value"
+                min="1"
+                max="150"
+                step="0.5"
+                value="15"
+                disabled
+              />
+              <select id="distance-unit" disabled>
+                <option value="km">km</option>
+                <option value="mi">mi</option>
+              </select>
+            </div>
+          </div>
+        </div>
+
+        <div class="actions-row">
+          <button type="submit" id="generate-btn" class="btn-primary">
+            Generate Max-Climb Route
+          </button>
+          <button type="button" id="cancel-btn" class="btn-danger hidden">
+            Cancel
+          </button>
+        </div>
+      </form>
+
+      <!-- Real-time SSE Status Panel -->
+      <section id="status-panel" class="card status-card hidden">
+        <div class="status-top">
+          <span id="status-stage" class="status-stage">Stage 1/6</span>
+          <span id="status-timer" class="status-timer">0.0s</span>
+        </div>
+        <div class="progress-track">
+          <div id="progress-bar" class="progress-bar" style="width: 0%"></div>
+        </div>
+        <div class="progress-meta">
+          <span id="progress-percent">0%</span>
+          <span id="live-best-pill" class="live-best hidden"></span>
+        </div>
+        <div id="status-log" class="status-log" aria-live="polite"></div>
+      </section>
+
+      <!-- Route Alternatives Switcher -->
+      <section id="alternatives-panel" class="card hidden">
+        <div class="section-header">
+          <span>Top Sector Routes</span>
+          <span id="sector-meta" class="muted-small"></span>
+        </div>
+        <div id="alternatives-list" class="alternatives-list"></div>
+      </section>
+
+      <!-- Active Route Stats & GPX Export -->
+      <section id="stats-panel" class="card hidden">
+        <div class="section-header">
+          <span>Route Statistics</span>
+          <button type="button" id="download-gpx-btn" class="btn-export">
+            Download GPX
+          </button>
+        </div>
+        <div id="stats-grid" class="stats-grid"></div>
+      </section>
+    </aside>
+
+    <!-- Main Map + Elevation Chart Area -->
+    <main class="workspace">
+      <div class="map-container">
+        <div id="map"></div>
+        <div class="map-legend">
+          <div class="legend-title">Surface Tiers</div>
+          <div class="legend-item"><span class="swatch swatch-t1"></span> Trail / Footpath</div>
+          <div class="legend-item"><span class="swatch swatch-t2"></span> B / Minor Road</div>
+          <div class="legend-item"><span class="swatch swatch-t3"></span> A-Road Crossing (&le;250m)</div>
+          <div class="legend-item"><span class="swatch swatch-sector"></span> Search Sector</div>
+        </div>
+      </div>
+
+      <section id="chart-panel" class="chart-panel">
+        <div class="chart-header">
+          <span>Elevation Profile <span id="chart-hover-readout" class="muted-small"></span></span>
+          <span class="muted-small" id="chart-subtitle">Hover profile to track position on map</span>
+        </div>
+        <div class="chart-wrap">
+          <canvas id="elevation-chart"></canvas>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script
+    src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+    integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo="
+    crossorigin=""
+  ></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
+  <script src="/static/app.js"></script>
 </body>
 </html>
