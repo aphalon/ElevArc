@@ -648,6 +648,9 @@ async def _run_arc_search(
     best_dist_so_far: Optional[float] = None
     best_score_so_far = float("-inf")
 
+    wp_max_exp = max(16000, min(60000, len(graph.nodes) * 2))
+    close_max_exp = max(25000, min(120000, len(graph.nodes) * 4))
+
     total_starts = len(candidate_starts)
     for idx, (s_id, s_label) in enumerate(candidate_starts, start=1):
         s_node = graph.nodes[s_id]
@@ -690,7 +693,7 @@ async def _run_arc_search(
                     forbidden_edges=used_edges,
                     forbidden_nodes=used_nodes,
                     hill_seeking=hill_mode,
-                    max_expansions=16000,
+                    max_expansions=close_max_exp,
                 )
                 if close_leg is None:
                     continue
@@ -752,7 +755,7 @@ async def _run_arc_search(
                         forbidden_edges=used_edges,
                         forbidden_nodes=used_nodes,
                         hill_seeking=True,
-                        max_expansions=12000,
+                        max_expansions=wp_max_exp,
                     )
                     if leg is None:
                         continue

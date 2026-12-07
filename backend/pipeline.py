@@ -8,13 +8,22 @@ from typing import Awaitable, Callable, Optional
 
 import httpx
 
-from backend.config import HTTP_USER_AGENT
+from backend.config import (
+    END_POINT_BUFFER_METERS,
+    HTTP_USER_AGENT,
+    SECTOR_BUFFER_METERS,
+)
 from backend.elevation import enrich_graph_elevation
 from backend.geocoding import geocode_location
-from backend.geometry import derive_sector
+from backend.geometry import SectorContext, derive_sector
 from backend.models import ProgressEvent, RouteGenerationResult
-from backend.osm import build_sector_graph, fetch_overpass_data
-from backend.routing import solve_sector_routes
+from backend.osm import RoutingGraph, build_sector_graph, fetch_overpass_data
+from backend.routing import (
+    find_nearest_node,
+    reachable_component_from_end,
+    sample_candidate_starts,
+    solve_sector_routes,
+)
 
 ProgressCallback = Callable[[ProgressEvent], Awaitable[None]]
 
@@ -117,18 +126,69 @@ async def run_route_pipeline(
             f"OSM ways fetched ({src_note}): {len(overpass_data.get('elements', []))} elements",
         )
 
-        # Build initial sector graph before DEM enrichment so we know exact tiles needed
+        # Build initial sector graph and verify E connects to outer-arc start candidates
+        await emit(
+            3,
+            "Elevation Tiles",
+            23.0,
+            "Building sector routing graph and verifying connectivity...",
+        )
+
+        def _is_connected(g: RoutingGraph, ctx: SectorContext) -> bool:
+            eid = find_nearest_node(
+                g, ctx.end_lat, ctx.end_lon, prefer_tiers={1, 2}
+            )
+            if eid is None:
+                return False
+            en = g.nodes[eid]
+            if (en.x_m ** 2 + en.y_m ** 2) ** 0.5 > 500.0:
+                return False
+            comp = reachable_component_from_end(g, eid, max_a_road_m=None)
+            starts = sample_candidate_starts(g, ctx, comp, end_node_id=eid)
+            return len(starts) > 0
+
+        connectivity_warnings: list[str] = []
+        graph = build_sector_graph(overpass_data, sector_ctx)
+        if not _is_connected(graph, sector_ctx):
+            nominal_polygon = sector_ctx.geometry.sector_polygon
+            for sb, eb in ((350.0, 450.0), (600.0, 750.0), (1200.0, 1200.0), (2000.0, 2000.0)):
+                wide_ctx = derive_sector(
+                    end_loc,
+                    s1_loc,
+                    s2_loc,
+                    target_distance_km=target_distance_km,
+                    sector_buffer_m=sb,
+                    end_buffer_m=eb,
+                )
+                wide_ctx.geometry.sector_polygon = nominal_polygon
+                wide_graph = build_sector_graph(overpass_data, wide_ctx)
+                if not _is_connected(wide_graph, wide_ctx) and sb >= 1200.0:
+                    # Fetch wider Overpass bbox only if local bbox lacked perimeter connectors
+                    overpass_data, _ = await fetch_overpass_data(wide_ctx.geometry.bbox, client=client)
+                    wide_graph = build_sector_graph(overpass_data, wide_ctx)
+                if _is_connected(wide_graph, wide_ctx):
+                    sector_ctx = wide_ctx
+                    graph = wide_graph
+                    warn_msg = (
+                        f"Warning: Strict {SECTOR_BUFFER_METERS:.0f}m sector buffer was disconnected near "
+                        f"End Point E (narrow apex or crossing bottleneck); widened perimeter buffer to "
+                        f"{sb:.0f}m to restore trail connectivity."
+                    )
+                    connectivity_warnings.append(warn_msg)
+                    await emit(3, "Elevation Tiles", 24.0, warn_msg, level="warning")
+                    break
+
+        if not graph.nodes:
+            raise RuntimeError(
+                "No routable trails or roads found inside the derived search sector."
+            )
+
         await emit(
             3,
             "Elevation Tiles",
             25.0,
             "Indexing sector nodes and scheduling AWS Terrarium zoom-14 DEM tiles...",
         )
-        graph = build_sector_graph(overpass_data, sector_ctx)
-        if not graph.nodes:
-            raise RuntimeError(
-                "No routable trails or roads found inside the derived search sector."
-            )
 
         # Stage 3: Elevation Tiles (25% -> 45%)
         last_reported = 0
@@ -207,13 +267,14 @@ async def run_route_pipeline(
                 level="warning",
             )
 
-        routes, sampled_starts, warnings = await solve_sector_routes(
+        routes, sampled_starts, solver_warnings = await solve_sector_routes(
             graph=graph,
             sector_ctx=sector_ctx,
             target_distance_km=target_distance_km,
             progress_cb=on_search_progress,
             warning_cb=on_warning,
         )
+        all_warnings = connectivity_warnings + solver_warnings
 
         best = routes[0]
         # Stage 6: Finalization (100%)
@@ -233,7 +294,7 @@ async def run_route_pipeline(
             sector=sector_ctx.geometry,
             sampled_starts=sampled_starts,
             routes=routes,
-            warnings=warnings,
+            warnings=all_warnings,
             graph_nodes_count=len(graph.nodes),
             graph_edges_count=graph.edge_count,
             tiles_total=total_tiles,
