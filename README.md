@@ -59,3 +59,75 @@ docker compose up --build -d
 
 With the default [docker-compose.yaml](docker-compose.yaml), ElevArc runs on port `8000` with `BASE_PATH=/ElevArc` (`http://localhost:8000/ElevArc`) and persists map/DEM caches in `./data/cache`.
 
+#### Nginx Reverse Proxy with a Sub-URL
+
+When ElevArc is deployed at `/elevarc`, configure `BASE_PATH=/elevarc` and proxy the original path to the container:
+
+```yaml
+services:
+  elevarc:
+    image: registry.local/elevarc:latest
+    container_name: elevarc
+    ports:
+      - "8070:8000"
+    environment:
+      BASE_PATH: /elevarc
+      PORT: "8000"
+    volumes:
+      - ./data/cache:/app/data/cache
+    restart: unless-stopped
+```
+
+The matching nginx location should preserve `/elevarc` in the upstream request:
+
+```nginx
+location = /elevarc {
+    return 301 /elevarc/;
+}
+
+location /elevarc/ {
+    proxy_pass http://192.168.0.9:8070;
+
+    proxy_http_version 1.1;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection "upgrade";
+
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+}
+```
+
+Do not append `/elevarc` to `proxy_pass` unless nginx is also stripping the prefix. Static assets are mounted by the application at `/elevarc/static/...`, so this configuration forwards those paths unchanged.
+
+#### Cache Directory Permissions
+
+The container runs as the non-root `elevarc` user with UID/GID `1000:1000`. A bind-mounted cache directory must be writable by that user:
+
+```bash
+cd /docker/elevarc
+mkdir -p data/cache/overpass data/cache/terrarium
+chown -R 1000:1000 data/cache
+chmod -R u+rwX,g+rwX data/cache
+docker compose restart elevarc
+```
+
+Verify the container UID/GID if it has been customized:
+
+```bash
+docker exec elevarc id elevarc
+```
+
+Alternatively, use a Docker named volume instead of a host bind mount:
+
+```yaml
+volumes:
+  - elevarc-cache:/app/data/cache
+
+volumes:
+  elevarc-cache:
+```
+
+Named volumes avoid host UID/GID ownership mismatches because Docker initializes the volume from the container image's cache directory.
+
